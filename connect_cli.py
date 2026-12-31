@@ -4,8 +4,9 @@ from pathlib import Path
 from threading import Event
 import sys
 import tempfile
+import getpass
 
-from downloader import download
+from downloader import AuthenticationRequired, download, login
 
 
 def parser():
@@ -51,7 +52,20 @@ def main():
     try:
         if args.command in ("download", "run"):
             args.directory.mkdir(parents=True, exist_ok=True)
-            source = download(args.url, args.directory, Event(), show_progress, args.cookies)
+            try:
+                source = download(args.url, args.directory, Event(), show_progress, args.cookies)
+            except AuthenticationRequired:
+                if args.cookies or not sys.stdin.isatty():
+                    raise AuthenticationRequired("ورود لازم است؛ در ترمینال تعاملی اجرا کنید یا فایل کوکی معتبر بدهید.")
+                print("این ضبط به ورود نیاز دارد.")
+                username = input("نام کاربری دانشگاه: ")
+                password = getpass.getpass("رمز عبور: ")
+                opener = login(args.url, username, password)
+                del password
+                try:
+                    source = download(args.url, args.directory, Event(), show_progress, opener=opener)
+                except AuthenticationRequired:
+                    raise AuthenticationRequired("ورود ناموفق بود یا حساب شما به دانلود ضبط دسترسی ندارد.") from None
             print(f"\nDownloaded: {source}")
             if args.command == "download" or source.suffix.lower() == ".mp4":
                 return 0

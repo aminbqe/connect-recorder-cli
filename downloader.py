@@ -1,9 +1,10 @@
 from pathlib import Path
 import tempfile
-from urllib.parse import unquote, urlsplit, urlunsplit
+from urllib.parse import unquote, urlsplit, urlunsplit, urljoin, urlencode
 from urllib.request import urlopen
-from urllib.request import build_opener, HTTPCookieProcessor
-from http.cookiejar import MozillaCookieJar
+from urllib.request import build_opener, HTTPCookieProcessor, HTTPRedirectHandler, Request
+from http.cookiejar import MozillaCookieJar, CookieJar
+from html.parser import HTMLParser
 import re
 import zipfile
 
@@ -29,14 +30,84 @@ class Cancelled(Exception):
     pass
 
 
-def download(raw, folder, stop, progress, cookie_file=None):
+class AuthenticationRequired(ValueError):
+    pass
+
+
+class LoginForms(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.forms = []
+        self.current = None
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "form":
+            self.current = {"action": attrs.get("action", ""), "method": attrs.get("method", "get").lower(), "fields": {}}
+            self.forms.append(self.current)
+        elif tag == "input" and self.current is not None:
+            name = attrs.get("name")
+            kind = attrs.get("type", "text").lower()
+            if name and kind in ("hidden", "text", "password"):
+                self.current["fields"][name] = (kind, attrs.get("value", ""))
+
+    def handle_endtag(self, tag):
+        if tag == "form":
+            self.current = None
+
+
+class SameOriginRedirect(HTTPRedirectHandler):
+    def __init__(self, origin):
+        super().__init__()
+        self.origin = origin
+
+    def redirect_request(self, request, response, code, message, headers, new_url):
+        parts = urlsplit(new_url)
+        if (parts.scheme, parts.hostname, parts.port or 443) != self.origin:
+            raise ValueError("انتقال به سرور دیگری ممکن نیست؛ ورود را در مرورگر انجام دهید.")
+        return super().redirect_request(request, response, code, message, headers, new_url)
+
+
+def login(raw, username, password):
+    parts = urlsplit(raw)
+    if parts.scheme != "https" or not parts.hostname or parts.username is not None:
+        raise ValueError("ورود فقط برای لینک HTTPS معتبر پشتیبانی می‌شود.")
+    origin = (parts.scheme, parts.hostname, parts.port or 443)
+    opener = build_opener(HTTPCookieProcessor(CookieJar()), SameOriginRedirect(origin))
+    with opener.open(raw, timeout=20) as response:
+        page_url = response.geturl()
+        page = response.read(1024 * 1024).decode("utf-8", "replace")
+    page_parts = urlsplit(page_url)
+    if (page_parts.scheme, page_parts.hostname, page_parts.port or 443) != origin:
+        raise ValueError("صفحهٔ ورود به سرور دیگری منتقل شد؛ ورود سازمانی را در مرورگر انجام دهید.")
+    parser = LoginForms()
+    parser.feed(page)
+    form = next((item for item in parser.forms if item["method"] == "post"
+                 and "login" in item["fields"] and "password" in item["fields"]), None)
+    if not form:
+        raise ValueError("فرم ورود مستقیم پیدا نشد؛ احتمالاً ورود سازمانی یا نوع دیگری از ورود لازم است.")
+    target = urljoin(page_url, form["action"])
+    target_parts = urlsplit(target)
+    if (target_parts.scheme, target_parts.hostname, target_parts.port or 443) != origin:
+        raise ValueError("فرم ورود به سرور دیگری اشاره می‌کند؛ ورود را در مرورگر انجام دهید.")
+    fields = {name: value for name, (kind, value) in form["fields"].items() if kind == "hidden"}
+    fields.update(login=username, password=password)
+    request = Request(target, data=urlencode(fields).encode("utf-8"), method="POST")
+    with opener.open(request, timeout=20) as response:
+        response.read(1024 * 1024)
+    return opener
+
+
+def download(raw, folder, stop, progress, cookie_file=None, opener=None):
     target, stem, kind = download_target(raw)
     folder = Path(folder)
     if stop.is_set():
         raise Cancelled
     file_path = None
     try:
-        if cookie_file:
+        if opener:
+            response_context = opener.open(target, timeout=15)
+        elif cookie_file:
             jar = MozillaCookieJar(str(cookie_file))
             jar.load(ignore_discard=True, ignore_expires=False)
             response_context = build_opener(HTTPCookieProcessor(jar)).open(target, timeout=15)
@@ -54,7 +125,7 @@ def download(raw, folder, stop, progress, cookie_file=None):
                 if response.headers.get("Content-Type", "").lower().startswith("text/html"):
                     html = first + response.read(8192)
                     if b"adobe connect central login" in html.lower():
-                        raise ValueError("ورود لازم است. «باز کردن ضبط برای ورود» و بعد «دانلود با مرورگر» را بزنید.")
+                        raise AuthenticationRequired("ورود لازم است.")
                     if re.search(rb"<title\b[^>]*>\s*Not\s+Found\s*</title>", html, re.I):
                         raise ValueError("سرور صفحهٔ «Not Found» داد. لینک را در مرورگر پس از ورود بررسی کنید.")
                     raise ValueError("سرور صفحهٔ وب داد. لینک را در مرورگر باز کنید و گزینهٔ دانلود ضبط را بررسی کنید.")
