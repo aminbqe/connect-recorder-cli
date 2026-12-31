@@ -125,7 +125,7 @@ def download(raw, folder, stop, progress, cookie_file=None, opener=None):
                 if response.headers.get("Content-Type", "").lower().startswith("text/html"):
                     html = first + response.read(8192)
                     if b"adobe connect central login" in html.lower():
-                        raise AuthenticationRequired("ورود لازم است.")
+                        raise AuthenticationRequired("ورود لازم است. از دکمهٔ «باز کردن ضبط برای ورود» و سپس «دانلود با مرورگر» استفاده کنید.")
                     if re.search(rb"<title\b[^>]*>\s*Not\s+Found\s*</title>", html, re.I):
                         raise ValueError("سرور صفحهٔ «Not Found» داد. لینک را در مرورگر پس از ورود بررسی کنید.")
                     raise ValueError("سرور صفحهٔ وب داد. لینک را در مرورگر باز کنید و گزینهٔ دانلود ضبط را بررسی کنید.")

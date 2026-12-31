@@ -4,9 +4,9 @@ from pathlib import Path
 from threading import Event
 import sys
 import tempfile
-import getpass
+import webbrowser
 
-from downloader import AuthenticationRequired, download, login
+from downloader import AuthenticationRequired, download, download_target
 
 
 def parser():
@@ -47,7 +47,26 @@ def convert_file(source, output, slides):
     print(f"\nSaved: {output}")
 
 
+def download_with_browser(url):
+    target, _, _ = download_target(url)
+    print("مرورگر باز می‌شود. وارد حساب دانشگاه شوید.")
+    if not webbrowser.open(url, new=2):
+        raise RuntimeError("مرورگر پیش‌فرض باز نشد.")
+    input("بعد از ورود، به ترمینال برگردید و Enter بزنید تا دانلود باز شود: ")
+    if not webbrowser.open(target, new=2):
+        raise RuntimeError("صفحهٔ دانلود باز نشد.")
+    print("منتظر پایان دانلود در مرورگر بمانید.")
+    source = Path(input("مسیر کامل فایل دانلودشده را وارد کنید: ").strip().strip("\"'"))
+    if not source.is_file() or source.suffix.lower() not in (".zip", ".mp4"):
+        raise ValueError("فایل ZIP یا MP4 دانلودشده پیدا نشد.")
+    return source
+
+
 def main():
+    if sys.platform == "win32":
+        for stream in (sys.stdout, sys.stderr):
+            if hasattr(stream, "reconfigure"):
+                stream.reconfigure(encoding="utf-8", errors="replace")
     args = parser().parse_args()
     try:
         if args.command in ("download", "run"):
@@ -57,19 +76,11 @@ def main():
             except AuthenticationRequired:
                 if args.cookies or not sys.stdin.isatty():
                     raise AuthenticationRequired("ورود لازم است؛ در ترمینال تعاملی اجرا کنید یا فایل کوکی معتبر بدهید.")
-                print("این ضبط به ورود نیاز دارد.")
-                username = input("نام کاربری دانشگاه: ")
-                password = getpass.getpass("رمز عبور: ")
-                opener = login(args.url, username, password)
-                del password
-                try:
-                    source = download(args.url, args.directory, Event(), show_progress, opener=opener)
-                except AuthenticationRequired:
-                    raise AuthenticationRequired("ورود ناموفق بود یا حساب شما به دانلود ضبط دسترسی ندارد.") from None
+                source = download_with_browser(args.url)
             print(f"\nDownloaded: {source}")
             if args.command == "download" or source.suffix.lower() == ".mp4":
                 return 0
-            output = source.with_suffix(".mp4")
+            output = args.directory / (source.stem + ".mp4")
             slides = args.slides
         else:
             source = args.zip
