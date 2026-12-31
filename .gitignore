@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+.media/
+.venv/
+build/
+dist/
+*.egg-info/
+*.mp4
+*.zip
+*.pdf
+*.flv
+*.part
+cookies*.txt
+alignment.png
+preview-class.png
+slides-preview.jpg
+DSD-Slides.url

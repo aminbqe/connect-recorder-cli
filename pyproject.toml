@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "connect-recorder-cli"
+version = "0.1.0"
+description = "Download and convert accessible Adobe Connect recordings"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["Pillow>=10", "PyMuPDF>=1.24", "imageio-ffmpeg>=0.5"]
+
+[project.scripts]
+connect-recorder = "connect_cli:main"
+
+[tool.setuptools]
+py-modules = ["connect_cli", "downloader", "movie"]
